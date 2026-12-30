@@ -15,6 +15,8 @@ export interface PlayerContextValue {
   repeat: RepeatMode;
   error: string | null;
   playQueue: (tracks: Track[], index?: number) => void;
+  enqueueTrack: (track: Track) => void;
+  playNext: (track: Track) => void;
   togglePlayPause: () => void;
   next: () => void;
   previous: () => void;
@@ -24,6 +26,7 @@ export interface PlayerContextValue {
   cycleRepeat: () => void;
   reorderQueue: (from: number, to: number) => void;
   removeFromQueue: (index: number) => void;
+  clearUpcoming: () => void;
 }
 
 export const PlayerContext = createContext<PlayerContextValue | null>(null);

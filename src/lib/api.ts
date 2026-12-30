@@ -2,13 +2,24 @@ import { auth } from "./firebase";
 
 export interface Track {
   id: string;
+  artist_id?: string;
+  album_id?: string | null;
   title: string;
+  description?: string | null;
   duration_sec: number;
   artist_name: string;
+  artist_bio?: string | null;
   album_title: string | null;
+  album_release_date?: string | null;
+  credits?: TrackCredit[];
   play_count: number;
   audio_url: string | null;
   cover_url: string | null;
+}
+
+export interface TrackCredit {
+  role: string;
+  name: string;
 }
 
 export interface User {
@@ -30,15 +41,31 @@ export interface Playlist {
   tracks?: Track[];
 }
 
+export interface Artist {
+  id: string;
+  name: string;
+  bio?: string | null;
+  avatar_url?: string | null;
+}
+
+export interface Album {
+  id: string;
+  artist_id?: string;
+  title: string;
+  artist_name?: string;
+  cover_url?: string | null;
+}
+
 export interface SearchResults {
   tracks: Track[];
-  artists: Array<{ id: string; name: string; avatar_url?: string | null }>;
-  albums: Array<{ id: string; title: string; artist_name?: string; cover_url?: string | null }>;
+  artists: Artist[];
+  albums: Album[];
 }
 
 export interface ApiFetchOptions extends RequestInit {
   onSlow?: () => void;
   timeoutMs?: number;
+  requireAuth?: boolean;
 }
 
 const API_URL = import.meta.env.VITE_API_URL?.replace(/\/+$/, "");
@@ -60,7 +87,7 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     throw new ApiError("The API address is not configured. Set VITE_API_URL and rebuild the app.");
   }
 
-  const { timeoutMs = 60_000, onSlow, headers, signal, ...init } = options;
+  const { timeoutMs = 60_000, onSlow, requireAuth = false, headers, signal, ...init } = options;
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
   const slowTimer = window.setTimeout(() => {
@@ -80,8 +107,10 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
   }
 
   try {
-    const token = await auth?.currentUser?.getIdToken();
-    if (token) requestHeaders.set("Authorization", `Bearer ${token}`);
+    if (requireAuth) {
+      const token = await auth?.currentUser?.getIdToken();
+      if (token) requestHeaders.set("Authorization", `Bearer ${token}`);
+    }
     const response = await fetch(`${API_URL}${path}`, {
       ...init,
       headers: requestHeaders,
@@ -95,7 +124,7 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
       } catch {
         payload = null;
       }
-      const message =
+      const responseMessage =
         typeof payload === "object" && payload !== null && "error" in payload &&
         typeof payload.error === "string"
           ? payload.error
@@ -103,6 +132,9 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
             typeof payload.message === "string"
             ? payload.message
           : `The request failed (${response.status}).`;
+      const message = response.status === 401
+        ? `Sign in is required for this action. ${responseMessage}`
+        : responseMessage;
       const wakingUp = response.status >= 500;
       throw new ApiError(
         wakingUp ? `Waking up server... ${message}` : message,
@@ -165,6 +197,7 @@ export const api = {
       "/auth/sync",
       {
         ...options,
+        requireAuth: true,
         method: "POST",
         body: jsonBody(input),
       },
@@ -174,30 +207,39 @@ export const api = {
     return result;
   },
   playlists: async (options?: Pick<ApiFetchOptions, "signal">) => {
-    const result = await request<{ playlists?: Playlist[] } | Playlist[]>("/playlists", options);
+    const result = await request<{ playlists?: Playlist[] } | Playlist[]>("/playlists", {
+      ...options,
+      requireAuth: true,
+    });
     return Array.isArray(result) ? result : result.playlists ?? [];
   },
   playlistTracks: async (playlistId: string) => {
     const result = await request<{ tracks?: Track[] } | Track[]>(
       `/playlists/${encodeURIComponent(playlistId)}/tracks`,
+      { requireAuth: true },
     );
     return Array.isArray(result) ? result : result.tracks ?? [];
   },
   createPlaylist: (input: { name: string; description: string }) =>
     request<{ playlist: Playlist }>("/playlists", {
+      requireAuth: true,
       method: "POST",
       body: jsonBody(input),
     }),
-  addToPlaylist: (playlistId: string, trackId: string) =>
+  addToPlaylist: (playlistId: string, trackId: string): Promise<void> =>
     request<void>(`/playlists/${encodeURIComponent(playlistId)}/tracks`, {
+      requireAuth: true,
       method: "POST",
       body: jsonBody({ track_id: trackId }),
     }),
-  removeFromPlaylist: (playlistId: string, trackId: string) =>
+  removeFromPlaylist: (playlistId: string, trackId: string): Promise<void> =>
     request<void>(
       `/playlists/${encodeURIComponent(playlistId)}/tracks/${encodeURIComponent(trackId)}`,
-      { method: "DELETE" },
+      { requireAuth: true, method: "DELETE" },
     ),
   recordPlay: (trackId: string) =>
-    request<void>(`/tracks/${encodeURIComponent(trackId)}/play`, { method: "POST" }),
+    request<{ track_id: string; play_count: number }>(
+      `/tracks/${encodeURIComponent(trackId)}/play`,
+      { requireAuth: true, method: "POST" },
+    ),
 };

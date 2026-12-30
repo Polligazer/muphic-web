@@ -7,24 +7,59 @@ import {
   type ReactNode,
 } from "react";
 import { api, type Track } from "../lib/api";
+import { announceTrackPlayed } from "../lib/libraryStore";
+import { readQueueSnapshot, writeQueueSnapshot } from "../lib/queueStore";
 import { PlayerContext, type PlayerContextValue, type RepeatMode } from "./playerContextStore";
+
+function loadInitialQueue() {
+  try {
+    const snapshot = readQueueSnapshot();
+    return {
+      queue: snapshot?.queue ?? [],
+      currentIndex: snapshot?.currentIndex ?? -1,
+      skipAutoplay: snapshot !== null && snapshot.currentIndex >= 0,
+      error: null,
+    };
+  } catch (restoreError) {
+    return {
+      queue: [],
+      currentIndex: -1,
+      skipAutoplay: false,
+      error: restoreError instanceof Error ? restoreError.message : "Could not restore the saved queue.",
+    };
+  }
+}
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const audioRef = useRef<HTMLAudioElement>(null);
-  const [queue, setQueue] = useState<Track[]>([]);
-  const [currentIndex, setCurrentIndex] = useState(-1);
+  const [initialQueue] = useState(loadInitialQueue);
+  const [queue, setQueue] = useState<Track[]>(initialQueue.queue);
+  const [currentIndex, setCurrentIndex] = useState(initialQueue.currentIndex);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [queueStorageError, setQueueStorageError] = useState<string | null>(initialQueue.error);
   const [volume, setVolumeValue] = useState(0.8);
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState<RepeatMode>("off");
   const [error, setError] = useState<string | null>(null);
+  const skipRestoreAutoplayRef = useRef(initialQueue.skipAutoplay);
   const currentTrack = currentIndex >= 0 ? queue[currentIndex] ?? null : null;
   const currentTrackId = currentTrack?.id;
   const playerError = currentTrack && !currentTrack.audio_url
     ? "This track does not have a playable audio URL."
-    : currentTrack ? error : null;
+    : error ?? queueStorageError;
+
+  const persistQueue = useCallback((nextQueue: Track[], nextIndex: number) => {
+    try {
+      writeQueueSnapshot({ queue: nextQueue, currentIndex: nextIndex });
+      setQueueStorageError(null);
+    } catch (saveError) {
+      setQueueStorageError(
+        saveError instanceof Error ? `Queue changes could not be saved: ${saveError.message}` : "Queue changes could not be saved.",
+      );
+    }
+  }, []);
 
   const reportPlay = useCallback((trackId: string) => {
     void api.recordPlay(trackId).catch((playError: unknown) => {
@@ -42,16 +77,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setError(null);
     void audio.play().then(() => {
       setIsPlaying(true);
+      if (currentTrack) announceTrackPlayed(currentTrack);
       reportPlay(currentTrackId);
     }).catch((playError: unknown) => {
       setIsPlaying(false);
       setError(playError instanceof Error ? playError.message : "Unable to play this track.");
     });
-  }, [currentTrackId, reportPlay]);
+  }, [currentTrack, currentTrackId, reportPlay]);
 
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio || !currentTrack) return;
+    const skipAutoplay = skipRestoreAutoplayRef.current;
+    skipRestoreAutoplayRef.current = false;
     if (!currentTrack.audio_url) {
       audio.pause();
       audio.removeAttribute("src");
@@ -59,6 +97,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       return;
     }
     audio.src = currentTrack.audio_url;
+    if (skipAutoplay) return;
     playCurrent();
   }, [currentTrackId, playCurrent, currentTrack]);
 
@@ -98,11 +137,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (queue.length < 1) return;
     if (shuffle && queue.length > 1) {
       const choices = queue.map((_, index) => index).filter((index) => index !== currentIndex);
-      setCurrentIndex(choices[Math.floor(Math.random() * choices.length)]);
+      const nextIndex = choices[Math.floor(Math.random() * choices.length)];
+      persistQueue(queue, nextIndex);
+      setCurrentIndex(nextIndex);
       return;
     }
-    setCurrentIndex((index) => (index + 1) % queue.length);
-  }, [currentIndex, queue, shuffle]);
+    const nextIndex = (currentIndex + 1) % queue.length;
+    persistQueue(queue, nextIndex);
+    setCurrentIndex(nextIndex);
+  }, [currentIndex, persistQueue, queue, shuffle]);
 
   const previous = useCallback(() => {
     const audio = audioRef.current;
@@ -111,8 +154,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       return;
     }
     if (queue.length < 1) return;
-    setCurrentIndex((index) => (index - 1 + queue.length) % queue.length);
-  }, [queue.length]);
+    const previousIndex = (currentIndex - 1 + queue.length) % queue.length;
+    persistQueue(queue, previousIndex);
+    setCurrentIndex(previousIndex);
+  }, [currentIndex, persistQueue, queue]);
 
   const onEnded = useCallback(() => {
     if (repeat === "one") {
@@ -137,9 +182,25 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const playQueue = useCallback((tracks: Track[], index = 0) => {
     if (tracks.length === 0) return;
+    const nextIndex = Math.max(0, Math.min(index, tracks.length - 1));
+    persistQueue(tracks, nextIndex);
     setQueue(tracks);
-    setCurrentIndex(Math.max(0, Math.min(index, tracks.length - 1)));
-  }, []);
+    setCurrentIndex(nextIndex);
+  }, [persistQueue]);
+
+  const enqueueTrack = useCallback((track: Track) => {
+    const updatedQueue = [...queue, track];
+    persistQueue(updatedQueue, currentIndex);
+    setQueue(updatedQueue);
+  }, [currentIndex, persistQueue, queue]);
+
+  const playNext = useCallback((track: Track) => {
+    const insertAt = currentIndex < 0 ? 0 : currentIndex + 1;
+    const updatedQueue = [...queue];
+    updatedQueue.splice(insertAt, 0, track);
+    persistQueue(updatedQueue, currentIndex);
+    setQueue(updatedQueue);
+  }, [currentIndex, persistQueue, queue]);
 
   const togglePlayPause = useCallback(() => {
     const audio = audioRef.current;
@@ -164,20 +225,34 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const reordered = [...queue];
     const [moved] = reordered.splice(from, 1);
     reordered.splice(to, 0, moved);
+    let nextIndex = currentIndex;
+    if (currentIndex === from) nextIndex = to;
+    else if (from < currentIndex && to >= currentIndex) nextIndex = currentIndex - 1;
+    else if (from > currentIndex && to <= currentIndex) nextIndex = currentIndex + 1;
+    persistQueue(reordered, nextIndex);
     setQueue(reordered);
-    if (currentIndex === from) setCurrentIndex(to);
-    else if (from < currentIndex && to >= currentIndex) setCurrentIndex(currentIndex - 1);
-    else if (from > currentIndex && to <= currentIndex) setCurrentIndex(currentIndex + 1);
-  }, [currentIndex, queue]);
+    setCurrentIndex(nextIndex);
+  }, [currentIndex, persistQueue, queue]);
 
   const removeFromQueue = useCallback((index: number) => {
     if (index < 0 || index >= queue.length) return;
     const remaining = queue.filter((_, itemIndex) => itemIndex !== index);
+    let nextIndex = currentIndex;
+    if (remaining.length === 0) nextIndex = -1;
+    else if (index < currentIndex) nextIndex = currentIndex - 1;
+    else if (index === currentIndex) nextIndex = Math.min(currentIndex, remaining.length - 1);
+    persistQueue(remaining, nextIndex);
     setQueue(remaining);
-    if (remaining.length === 0) setCurrentIndex(-1);
-    else if (index < currentIndex) setCurrentIndex(currentIndex - 1);
-    else if (index === currentIndex) setCurrentIndex(Math.min(currentIndex, remaining.length - 1));
-  }, [currentIndex, queue]);
+    setCurrentIndex(nextIndex);
+  }, [currentIndex, persistQueue, queue]);
+
+  const clearUpcoming = useCallback(() => {
+    const firstUpcomingIndex = currentIndex < 0 ? 0 : currentIndex + 1;
+    if (firstUpcomingIndex >= queue.length) return;
+    const remaining = queue.slice(0, firstUpcomingIndex);
+    persistQueue(remaining, currentIndex);
+    setQueue(remaining);
+  }, [currentIndex, persistQueue, queue]);
 
   const value = useMemo<PlayerContextValue>(() => ({
     queue,
@@ -191,6 +266,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     repeat,
     error: playerError,
     playQueue,
+    enqueueTrack,
+    playNext,
     togglePlayPause,
     next,
     previous,
@@ -200,10 +277,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     cycleRepeat: () => setRepeat((mode) => mode === "off" ? "all" : mode === "all" ? "one" : "off"),
     reorderQueue,
     removeFromQueue,
+    clearUpcoming,
   }), [
     queue, currentIndex, currentTrack, isPlaying, currentTime, duration, volume,
-    shuffle, repeat, playerError, playQueue, togglePlayPause, next, previous, seek,
-    setVolume, reorderQueue, removeFromQueue,
+    shuffle, repeat, playerError, playQueue, enqueueTrack, playNext, togglePlayPause, next, previous, seek,
+    setVolume, reorderQueue, removeFromQueue, clearUpcoming,
   ]);
 
   return (
