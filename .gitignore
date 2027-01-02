@@ -22,5 +22,13 @@ dist-ssr
 *.ntvs*
 *.njsproj
 *.sln
-/music-api
+/music-api/*
+!/music-api/package.json
+!/music-api/package-lock.json
+!/music-api/src/
+/music-api/src/*
+!/music-api/src/server.js
+!/music-api/schema/
+/music-api/schema/*
+!/music-api/schema/002_track_artists.sql
 

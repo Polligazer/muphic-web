@@ -53,6 +53,31 @@ The API verifies Firebase ID tokens before serving user-specific playlists or re
 
 The existing Neon `users.id` may be a database UUID referenced by playlists and history. If so, add a unique `firebase_uid` mapping (or an equivalent server-side identity mapping) and resolve the verified Firebase `uid` to the existing `users.id`; do not change foreign-key identities to raw Firebase IDs without a migration.
 
+## Admin song uploads
+
+The owner-only upload screen is available at `/upload` after `POST /auth/sync` confirms the signed-in Firebase identity against its Neon profile. The API independently checks both the verified Firebase UID/email and the matching synced Neon user before issuing upload URLs or creating tracks. `ADMIN_EMAIL` and `ADMIN_FIREBASE_UID` should be set explicitly in Render; the code's owner values are documented fallbacks, not a substitute for configuring production identity.
+
+Apply [`music-api/schema/002_track_artists.sql`](./music-api/schema/002_track_artists.sql) to Neon before deploying the new API. It creates the ordered `track_artists` relationship and backfills existing primary artists, while `tracks.artist_id` remains the primary-artist compatibility field.
+
+Deploy the API from the `music-api` directory with `npm install` and `npm start`. The API accepts the variable names already used by the Render service:
+
+```text
+DATABASE_URL
+FIREBASE_CLIENT_EMAIL
+FIREBASE_PRIVATE_KEY
+FIREBASE_PROJECT_ID
+R2_ACCESS_KEY_ID
+R2_SECRET_ACCESS_KEY
+R2_ACCOUNT_ID
+R2_BUCKET_NAME=music-tracks
+R2_PUBLIC_BASE_URL=<public R2 bucket URL or custom-domain base URL>
+MUPHIC_WEB_ORIGIN=<frontend production origin>
+ADMIN_EMAIL=leikezea2007@gmail.com
+ADMIN_FIREBASE_UID=pYsAQOHg5ygXWKd67JUJdIub3Ds2
+```
+
+The three `FIREBASE_*` variables can be used instead of `FIREBASE_SERVICE_ACCOUNT_JSON`; the API also accepts that full service-account JSON variable as an alternative. Keep all Firebase and R2 credentials only in Render. Create the R2 access key with write access limited to the `music-tracks` bucket. `R2_PUBLIC_BASE_URL` must point at the public bucket/custom domain used for playback; the API does not expose credentials to the browser. The existing `MUPHIC_WEB_ORIGIN` is used for API CORS; alternatively, set `CORS_ORIGINS` to a comma-separated list of frontend origins. Configure R2 bucket CORS to allow `PUT` and the `Content-Type` header from each frontend origin. Configure `VITE_API_URL` in the frontend deployment to the API origin. The owner-only routes are `POST /admin/uploads/presign` and `POST /admin/tracks`; `GET /tracks`, `GET /search`, and playlist-track results include ordered `artists: [{ id, name }]` while retaining `artist_name` as the primary artist display name.
+
 Search requires `pg_trgm`; run this once if it is not already enabled. The indexes support the `ILIKE` and trigram lookups:
 
 ```sql

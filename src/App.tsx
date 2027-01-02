@@ -16,6 +16,7 @@ import { ApiError, api, type Album, type Artist, type NeonProfile, type Playlist
 import { usePlayer } from "./context/usePlayer";
 import type { PlayerContextValue } from "./context/playerContextStore";
 import { auth, firebaseConfigured, requireFirebaseAuth } from "./lib/firebase";
+import UploadPage from "./pages/UploadPage";
 import {
   readLibraryData,
   recordRecentlyPlayed,
@@ -24,7 +25,7 @@ import {
   type RecentlyPlayedEntry,
 } from "./lib/libraryStore";
 
-type View = "home" | "search" | "library" | "artist" | "album";
+type View = "home" | "search" | "library" | "artist" | "album" | "upload";
 type AuthMode = "login" | "register" | "reset";
 type ThemeMode = "light" | "dark" | "auto";
 type PlayerTab = "playing" | "queue";
@@ -170,7 +171,7 @@ function formatPlayedAt(timestamp: number): string {
 
 export default function App() {
   const player = usePlayer();
-  const [view, setView] = useState<View>("home");
+  const [view, setView] = useState<View>(() => window.location.pathname === "/upload" ? "upload" : "home");
   const [themeMode, setThemeMode] = useState<ThemeMode>("dark");
   const [expandedPlayer, setExpandedPlayer] = useState(false);
   const [playerTab, setPlayerTab] = useState<PlayerTab>("playing");
@@ -205,6 +206,12 @@ export default function App() {
   const [selectedAlbum, setSelectedAlbum] = useState<Album | null>(null);
   const [trackContext, setTrackContext] = useState<TrackContext | null>(null);
   const favoriteIds = new Set(favoriteTracks.map((track) => track.id));
+  const isAdmin = Boolean(
+    neonProfile?.is_admin === true &&
+    neonProfile.firebase_uid === user?.firebase_uid &&
+    neonProfile.firebase_uid === auth?.currentUser?.uid &&
+    neonProfile.email.toLocaleLowerCase() === user?.email.toLocaleLowerCase(),
+  );
 
   useEffect(() => {
     const loadLibrary = () => {
@@ -243,6 +250,17 @@ export default function App() {
     systemTheme.addEventListener("change", applyTheme);
     return () => systemTheme.removeEventListener("change", applyTheme);
   }, [themeMode]);
+
+  useEffect(() => {
+    const path = view === "upload" ? "/upload" : "/";
+    if (window.location.pathname !== path) window.history.pushState(null, "", path);
+  }, [view]);
+
+  useEffect(() => {
+    const onPopState = () => setView(window.location.pathname === "/upload" ? "upload" : "home");
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   useEffect(() => {
     if (!expandedPlayer) return;
@@ -698,6 +716,9 @@ export default function App() {
           <button className={view === "library" ? "nav-link selected" : "nav-link"} onClick={() => { setView("library"); setSelectedPlaylist(null); }}>
             <span className="material-symbols-outlined" aria-hidden="true">library_music</span>Your Library
           </button>
+          {isAdmin && <button className={view === "upload" ? "nav-link selected" : "nav-link"} onClick={() => setView("upload")}>
+            <span className="material-symbols-outlined" aria-hidden="true">cloud_upload</span>Upload music
+          </button>}
         </nav>
         <div className="sidebar-playlists">
           <div className="sidebar-section-heading">
@@ -801,6 +822,8 @@ export default function App() {
             }}
             onTrackContext={showTrackContext}
           />
+        ) : view === "upload" ? (
+          <UploadPage isAdmin={isAdmin} signedIn={Boolean(user)} onPlay={(track) => startPlayback([track], 0)} />
         ) : <main className="page-content">
         {view === "home" && (
           <>
@@ -1144,7 +1167,7 @@ export default function App() {
         </div>
       </footer>
 
-      <nav className="mobile-nav" aria-label="Mobile navigation">
+      <nav className={`mobile-nav${isAdmin ? " is-admin" : ""}`} aria-label="Mobile navigation">
         <button className={view === "home" ? "mobile-nav-item selected" : "mobile-nav-item"} onClick={() => { setView("home"); setSelectedPlaylist(null); }}>
           <span className="material-symbols-outlined" aria-hidden="true">home</span><span>Home</span>
         </button>
@@ -1154,6 +1177,9 @@ export default function App() {
         <button className={view === "library" ? "mobile-nav-item selected" : "mobile-nav-item"} onClick={() => { setView("library"); setSelectedPlaylist(null); }}>
           <span className="material-symbols-outlined" aria-hidden="true">library_music</span><span>Library</span>
         </button>
+        {isAdmin && <button className={view === "upload" ? "mobile-nav-item selected" : "mobile-nav-item"} onClick={() => setView("upload")}>
+          <span className="material-symbols-outlined" aria-hidden="true">cloud_upload</span><span>Upload</span>
+        </button>}
         <button className="mobile-nav-item" onClick={() => {
           if (user) showNotice(`Signed in as ${user.display_name || user.email}.`);
           else { setAuthMode("login"); setAuthOpen(true); }

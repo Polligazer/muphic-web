@@ -8,6 +8,7 @@ export interface Track {
   description?: string | null;
   duration_sec: number;
   artist_name: string;
+  artists?: Array<{ id: string; name: string }>;
   artist_bio?: string | null;
   album_title: string | null;
   album_release_date?: string | null;
@@ -32,6 +33,7 @@ export interface User {
 
 export interface NeonProfile extends User {
   firebase_uid: string;
+  is_admin?: boolean;
 }
 
 export interface Playlist {
@@ -178,6 +180,37 @@ export const api = {
     const result = await request<{ tracks?: Track[] } | Track[]>("/tracks", options);
     return Array.isArray(result) ? result : result.tracks ?? [];
   },
+  artists: async (query = "", options?: Pick<ApiFetchOptions, "signal">) => {
+    const suffix = query ? `?q=${encodeURIComponent(query)}` : "";
+    const result = await request<{ artists?: Artist[] } | Artist[]>(`/artists${suffix}`, options);
+    return Array.isArray(result) ? result : result.artists ?? [];
+  },
+  presignUpload: (input: {
+    kind: "audio" | "cover";
+    filename: string;
+    contentType: string;
+    artistSlug?: string;
+    titleSlug?: string;
+  }) =>
+    request<{ uploadUrl: string; objectKey: string; publicUrl: string }>("/admin/uploads/presign", {
+      requireAuth: true,
+      method: "POST",
+      body: jsonBody(input),
+    }),
+  createTrack: (input: {
+    title: string;
+    artists: string[];
+    duration_sec: number;
+    audio_key: string;
+    cover_key: string;
+    album_title?: string;
+    release_date?: string;
+  }) =>
+    request<{ track: Track }>("/admin/tracks", {
+      requireAuth: true,
+      method: "POST",
+      body: jsonBody(input),
+    }),
   search: async (query: string, options?: Pick<ApiFetchOptions, "signal">) => {
     const result = await request<Partial<SearchResults>>(
       `/search?q=${encodeURIComponent(query)}`,

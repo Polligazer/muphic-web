@@ -753,6 +753,7 @@
   .mobile-nav-item { display: flex; height: 100%; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border: 0; color: var(--on-surface-muted); background: transparent; font-size: 9px; cursor: pointer; }
   .mobile-nav-item .material-symbols-outlined { font-size: 21px; }
   .mobile-nav-item.selected { color: var(--primary-hover); }
+  .mobile-nav.is-admin { grid-template-columns: repeat(5, 1fr); }
   .toast { right: 12px; bottom: 146px; }
   .modal-card { padding: 28px 21px; }
 }
